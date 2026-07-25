@@ -1,0 +1,78 @@
+{#
+  Licensed to the Apache Software Foundation (ASF) under one
+  or more contributor license agreements.  See the NOTICE file
+  distributed with this work for additional information
+  regarding copyright ownership.  The ASF licenses this file
+  to you under the Apache License, Version 2.0 (the
+  "License"); you may not use this file except in compliance
+  with the License.  You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing,
+  software distributed under the License is distributed on an
+  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+  KIND, either express or implied.  See the License for the
+  specific language governing permissions and limitations
+  under the License.
+#}
+{% extends "appbuilder/general/model/list.html" %}
+{% import 'appbuilder/general/lib.html' as lib %}
+
+{% block content %}
+{{ lib.panel_begin(title) }}
+
+  <div class="panel-body" style="border-bottom: 1px solid #ddd; margin-bottom: 16px; padding-bottom: 16px;">
+    <!-- Spinner overlay -->
+    <div id="csv-loader" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.35); z-index:9999; align-items:center; justify-content:center; flex-direction:column; gap:12px;">
+      <div style="width:48px; height:48px; border:5px solid #fff; border-top-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite;"></div>
+      <span style="color:#fff; font-size:15px; font-weight:600;">Preparing CSV&hellip;</span>
+    </div>
+    <style>@keyframes spin { to { transform: rotate(360deg); } }</style>
+
+    <form id="csv-download-form" method="GET" action="{{ url_for('LogModelView.download_csv') }}" style="display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap;">
+      <div>
+        <label style="display:block; font-weight:600; margin-bottom:4px;">From Date</label>
+        <input type="date" name="start_date" class="form-control" style="width: 160px;" />
+      </div>
+      <div>
+        <label style="display:block; font-weight:600; margin-bottom:4px;">To Date</label>
+        <input type="date" name="end_date" class="form-control" style="width: 160px;" />
+      </div>
+      <div>
+        <button type="submit" class="btn btn-primary">
+          <i class="fa fa-download"></i>&nbsp; Download CSV
+        </button>
+        <small class="text-muted" style="display:block; margin-top:4px;">Leave blank to download all logs.</small>
+      </div>
+    </form>
+    <script>
+      (function () {
+        var form = document.getElementById('csv-download-form');
+        var loader = document.getElementById('csv-loader');
+        form.addEventListener('submit', function () {
+          loader.style.display = 'flex';
+          // Hide once the browser download dialog returns focus to the page
+          window.addEventListener('focus', function onFocus() {
+            window.removeEventListener('focus', onFocus);
+            setTimeout(function () { loader.style.display = 'none'; }, 300);
+          });
+          // Fallback: hide after 30 s in case focus never fires
+          setTimeout(function () { loader.style.display = 'none'; }, 30000);
+        });
+      })();
+    </script>
+  </div>
+
+  <div class="panel-body list-container">
+    {% block list_search scoped %}
+      {{ widgets.get('search')()|safe }}
+    {% endblock %}
+
+    {% block list_list scoped %}
+      {{ widgets.get('list')()|safe }}
+    {% endblock %}
+  </div>
+
+{{ lib.panel_end() }}
+{% endblock %}

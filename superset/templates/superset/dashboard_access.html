@@ -1,0 +1,236 @@
+{#
+  Licensed to the Apache Software Foundation (ASF) under one
+  or more contributor license agreements.  See the NOTICE file
+  distributed with this work for additional information
+  regarding copyright ownership.  The ASF licenses this file
+  to you under the Apache License, Version 2.0 (the
+  "License"); you may not use this file except in compliance
+  with the License.  You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing,
+  software distributed under the License is distributed on an
+  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+  KIND, either express or implied.  See the License for the
+  specific language governing permissions and limitations
+  under the License.
+#}
+{% extends 'appbuilder/baselayout.html' %}
+
+{% block content %}
+<div class="container">
+  <h2>{{ _('Dashboard access by role') }}</h2>
+  <p class="lead">{{ _('Restrict which dashboards a role can see. Dataset permissions still apply. If no dashboards are selected, users see all dashboards allowed by their dataset access.') }}</p>
+  <div class="alert alert-info">
+    <strong>{{ _('Note') }}:</strong> {{ _('Use this page to restrict dashboards by name (e.g. "Tally [work in progress]"). The main Role edit → Permissions list shows internal IDs (e.g. "Dashboard_(id:45)"), so searching by dashboard name there will not find results.') }}
+  </div>
+
+  <div class="form-horizontal well">
+    <div class="form-group">
+      <label class="col-sm-2 control-label">{{ _('Role') }}</label>
+      <div class="col-sm-6">
+        <select id="role_id" class="form-control">
+          <option value="">-- {{ _('Select a role') }} --</option>
+          {% for r in roles %}
+          <option value="{{ r.id }}">{{ r.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="col-sm-2 control-label">{{ _('Dashboard access') }}</label>
+      <div class="col-sm-8">
+        <label class="radio-inline">
+          <input type="radio" name="mode" value="all" checked> {{ _('All dashboards (default)') }}
+        </label>
+        <label class="radio-inline">
+          <input type="radio" name="mode" value="selected"> {{ _('Selected dashboards only') }}
+        </label>
+      </div>
+    </div>
+    <div class="form-group" id="dashboard_select_group" style="display:none;">
+      <label class="col-sm-2 control-label">{{ _('Dashboards') }}</label>
+      <div class="col-sm-8">
+        <input type="text" id="dashboard_filter" class="form-control" placeholder="{{ _('Filter by name (e.g. Tally)...') }}" style="margin-bottom: 6px;">
+        <select id="dashboard_ids" class="form-control" multiple size="12"></select>
+        <small class="help-block">{{ _('Hold Ctrl/Cmd to select multiple. Only selected dashboards will be visible to this role.') }}</small>
+      </div>
+    </div>
+    <div class="form-group">
+      <div class="col-sm-offset-2 col-sm-6">
+        <button type="button" id="load_btn" class="btn btn-default" disabled>{{ _('Load current') }}</button>
+        <button type="button" id="save_btn" class="btn btn-primary" disabled>{{ _('Save') }}</button>
+        <span id="status_msg" class="text-muted" style="margin-left: 1em;"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  var roleSelect = document.getElementById('role_id');
+  var modeAll = document.querySelector('input[name="mode"][value="all"]');
+  var modeSelected = document.querySelector('input[name="mode"][value="selected"]');
+  var dashboardSelectGroup = document.getElementById('dashboard_select_group');
+  var dashboardSelect = document.getElementById('dashboard_ids');
+  var dashboardFilter = document.getElementById('dashboard_filter');
+  var loadBtn = document.getElementById('load_btn');
+  var saveBtn = document.getElementById('save_btn');
+  var statusMsg = document.getElementById('status_msg');
+  var allDashboardsList = [];
+  var selectedDashboardIds = [];
+
+  function setStatus(msg, isError) {
+    statusMsg.textContent = msg;
+    statusMsg.className = 'text-' + (isError ? 'danger' : 'muted');
+  }
+
+  function enableButtons() {
+    var hasRole = roleSelect.value !== '';
+    loadBtn.disabled = !hasRole;
+    saveBtn.disabled = !hasRole;
+  }
+
+  roleSelect.addEventListener('change', function() {
+    enableButtons();
+    if (roleSelect.value) loadCurrent();
+  });
+
+  modeSelected.addEventListener('change', function() {
+    dashboardSelectGroup.style.display = modeSelected.checked ? 'block' : 'none';
+    if (modeSelected.checked && allDashboardsList.length === 0) {
+      ensureDashboards(function(list) { renderDashboardOptions(list, [], dashboardFilter.value); });
+    }
+  });
+  modeAll.addEventListener('change', function() {
+    dashboardSelectGroup.style.display = modeSelected.checked ? 'block' : 'none';
+  });
+
+  function loadDashboards(callback) {
+    var q = '(page_size:1000,order_column:dashboard_title,order_direction:asc)';
+    fetch('/api/v1/dashboard/?q=' + encodeURIComponent(q), {
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }
+    })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        var list = (data && data.result && data.result.length) ? data.result : [];
+        callback(list);
+      })
+      .catch(function() { callback([]); });
+  }
+
+  var dashboardsCache = null;
+  function ensureDashboards(callback) {
+    if (dashboardsCache) return callback(dashboardsCache);
+    loadDashboards(function(list) {
+      dashboardsCache = list;
+      callback(list);
+    });
+  }
+
+  function getSelectedDashboardIds() {
+    var ids = [];
+    for (var i = 0; i < dashboardSelect.options.length; i++) {
+      if (dashboardSelect.options[i].selected) ids.push(parseInt(dashboardSelect.options[i].value, 10));
+    }
+    return ids;
+  }
+
+  function renderDashboardOptions(list, selectedIds, filterText) {
+    allDashboardsList = list;
+    if (selectedIds && selectedIds.length) selectedDashboardIds = selectedIds;
+    filterText = (filterText || '').toLowerCase().trim();
+    dashboardSelect.innerHTML = '';
+    list.forEach(function(d) {
+      var title = (d.dashboard_title || 'Dashboard #' + d.id);
+      if (filterText && title.toLowerCase().indexOf(filterText) === -1) return;
+      var opt = document.createElement('option');
+      opt.value = d.id;
+      opt.textContent = title;
+      opt.selected = selectedDashboardIds.indexOf(d.id) >= 0;
+      dashboardSelect.appendChild(opt);
+    });
+  }
+
+  dashboardSelect.addEventListener('change', function() {
+    selectedDashboardIds = getSelectedDashboardIds();
+  });
+
+  dashboardFilter.addEventListener('input', function() {
+    if (allDashboardsList.length === 0) return;
+    renderDashboardOptions(allDashboardsList, null, dashboardFilter.value);
+  });
+
+  function loadCurrent() {
+    var roleId = roleSelect.value;
+    if (!roleId) return;
+    setStatus('{{ _("Loading...") }}');
+    fetch('/api/v1/security/roles/' + roleId + '/dashboard_access/', { credentials: 'same-origin' })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (data && data.result) {
+          var res = data.result;
+          if (res.mode === 'selected') {
+            modeSelected.checked = true;
+            modeAll.checked = false;
+            dashboardSelectGroup.style.display = 'block';
+            dashboardFilter.value = '';
+            ensureDashboards(function(list) {
+              renderDashboardOptions(list, res.dashboard_ids || [], '');
+            });
+          } else {
+            modeAll.checked = true;
+            modeSelected.checked = false;
+            dashboardSelectGroup.style.display = 'none';
+            ensureDashboards(function(list) {
+              renderDashboardOptions(list, [], '');
+            });
+          }
+          setStatus('');
+        } else {
+          setStatus('{{ _("Failed to load.") }}', true);
+        }
+      })
+      .catch(function() {
+        setStatus('{{ _("Failed to load.") }}', true);
+      });
+  }
+
+  loadBtn.addEventListener('click', loadCurrent);
+
+  saveBtn.addEventListener('click', function() {
+    var roleId = roleSelect.value;
+    if (!roleId) return;
+    var mode = modeSelected.checked ? 'selected' : 'all';
+    var dashboardIds = [];
+    if (mode === 'selected') {
+      dashboardIds = selectedDashboardIds.slice();
+    }
+    setStatus('{{ _("Saving...") }}');
+    fetch('/api/v1/security/roles/' + roleId + '/dashboard_access/', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: mode, dashboard_ids: dashboardIds })
+    })
+      .then(function(r) {
+        if (r.ok) {
+          setStatus('{{ _("Saved.") }}');
+          setTimeout(function() { setStatus(''); }, 3000);
+        } else {
+          return r.json().then(function(d) {
+            setStatus(d.message || '{{ _("Save failed.") }}', true);
+          });
+        }
+      })
+      .catch(function() {
+        setStatus('{{ _("Save failed.") }}', true);
+      });
+  });
+
+  enableButtons();
+})();
+</script>
+{% endblock %}
